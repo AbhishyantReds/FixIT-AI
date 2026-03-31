@@ -1,0 +1,22 @@
+# Environment
+.env
+
+# Database files
+db/incidents.db
+db/chroma/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.Python
+*.egg-info/
+dist/
+build/
+
+# VS Code
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
