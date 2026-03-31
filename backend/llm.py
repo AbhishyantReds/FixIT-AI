@@ -38,7 +38,7 @@ def build_context(similar_incidents: list) -> str:
 
 def generate_suggestion(query_description: str, similar_incidents: list, application_name: str = "", failed_step: str = "") -> str:
     """
-    Generate an AI-powered resolution suggestion using GPT-4o-mini.
+    Generate an AI-powered resolution suggestion.
     
     Args:
         query_description: The new incident description from the user.

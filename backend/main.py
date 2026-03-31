@@ -51,6 +51,11 @@ class FeedbackRequest(BaseModel):
     incident_id: str
     query: str
     was_helpful: bool
+    application_name: str = ""
+    failed_step: str = ""
+    description: str = ""
+    ai_suggestion: str = ""
+    environment: str = "prod"
 
 
 # --- Lifespan ---
@@ -170,13 +175,29 @@ def get_analytics_data():
 
 @app.post("/feedback")
 def submit_feedback(feedback: FeedbackRequest):
-    """Store user feedback on a suggestion. Increments usage_count if helpful."""
+    """Store feedback. If helpful, auto-ingest the user query as a new resolved incident."""
     try:
         store_feedback(
             incident_id=feedback.incident_id,
             query=feedback.query,
             was_helpful=feedback.was_helpful
         )
+        if feedback.was_helpful and feedback.description:
+            import uuid
+            new_id = f"USR-{uuid.uuid4().hex[:6].upper()}"
+            ingest_single_incident({
+                "incident_id": new_id,
+                "application_name": feedback.application_name,
+                "failed_step": feedback.failed_step,
+                "issue_description": feedback.description,
+                "environment": feedback.environment or "prod",
+                "incident_date": datetime.now().strftime("%Y-%m-%d"),
+                "resolution_notes": feedback.ai_suggestion,
+                "resolution_status": "Resolved",
+                "usage_count": 1
+            })
+            print(f"[FixIT AI] New incident {new_id} auto-ingested from user feedback.")
+            return {"message": f"👍 Helpful! Your incident has been saved as {new_id} and will improve future suggestions."}
         return {"message": "Feedback recorded. Thank you!"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

@@ -261,10 +261,10 @@ def search_incidents(app_name, failed_step, description):
     if not app_name or not failed_step or not description:
         return (
             '<div class="alert-box">Please fill in all fields before searching.</div>',
-            "",
-            "",
+            "", "", "", "", "",
             gr.update(visible=False), gr.update(visible=False), gr.update(visible=False),
-            "", "", ""
+            "", "", "",
+            gr.update(visible=False)
         )
 
     response = api_post("/search", {
@@ -276,9 +276,10 @@ def search_incidents(app_name, failed_step, description):
     if "error" in response:
         return (
             f'<div class="alert-box">{response["error"]}</div>',
-            "", "",
+            "", "", "", "", "",
             gr.update(visible=False), gr.update(visible=False), gr.update(visible=False),
-            "", "", ""
+            "", "", "",
+            gr.update(visible=False)
         )
 
     results = response.get("similar_incidents", [])
@@ -298,32 +299,60 @@ def search_incidents(app_name, failed_step, description):
 
     # Prepare feedback data — store incident IDs for feedback buttons
     inc_ids = [r.get("incident_id", "") for r in results]
+    environments = [r.get("environment", "prod") for r in results]
     fb_visible_1 = gr.update(visible=len(results) >= 1)
     fb_visible_2 = gr.update(visible=len(results) >= 2)
     fb_visible_3 = gr.update(visible=len(results) >= 3)
-    
+
     return (
-        cards_html, suggestion_html, description,
+        cards_html, suggestion_html, description, app_name, failed_step, suggestion,
         fb_visible_1, fb_visible_2, fb_visible_3,
         inc_ids[0] if len(inc_ids) >= 1 else "",
         inc_ids[1] if len(inc_ids) >= 2 else "",
         inc_ids[2] if len(inc_ids) >= 3 else "",
+        gr.update(visible=bool(suggestion)),
     )
 
 
-def submit_feedback(incident_id, query, helpful):
-    """Submit feedback for a specific incident suggestion."""
+def submit_ai_feedback(helpful, query, app_name, failed_step, suggestion):
+    """Rate the AI suggested fix. If helpful, saves as new incident."""
+    if not query or not app_name:
+        return "No active search to rate."
+    synthetic_id = f"AI-{hash(query + app_name) % 100000:05d}"
+    response = api_post("/feedback", {
+        "incident_id": synthetic_id,
+        "query": query or "",
+        "was_helpful": helpful,
+        "application_name": app_name or "",
+        "failed_step": failed_step or "",
+        "description": query or "",
+        "ai_suggestion": suggestion or "",
+        "environment": "prod"
+    })
+    if "error" in response:
+        return f"Error: {response['error']}"
+    emoji = "👍" if helpful else "👎"
+    return f"{emoji} {response.get('message', 'AI fix feedback recorded.')}"
+
+
+def submit_feedback(incident_id, query, helpful, app_name="", failed_step="", suggestion=""):
+    """Submit feedback. If helpful, auto-saves query as new incident in the database."""
     if not incident_id:
         return "No incident to rate."
     response = api_post("/feedback", {
         "incident_id": str(incident_id),
         "query": query or "",
-        "was_helpful": helpful
+        "was_helpful": helpful,
+        "application_name": app_name or "",
+        "failed_step": failed_step or "",
+        "description": query or "",
+        "ai_suggestion": suggestion or "",
+        "environment": "prod"
     })
     if "error" in response:
         return f"Error: {response['error']}"
     emoji = "👍" if helpful else "👎"
-    return f"{emoji} Feedback recorded for incident {incident_id}. Thank you!"
+    return f"{emoji} {response.get('message', 'Feedback recorded.')}"
 
 
 # === Tab 2: Admin Panel ===
@@ -607,9 +636,19 @@ def build_app():
                 # Output sections
                 results_html = gr.HTML(label="Similar Incidents")
                 suggestion_html = gr.HTML(label="AI Suggestion")
+
+                # AI Fix feedback row
+                with gr.Row(visible=False) as ai_fb_row:
+                    gr.Markdown("**Was the AI suggested fix helpful?**")
+                    ai_fb_up = gr.Button("👍 Yes, it helped!", size="sm", scale=0, variant="primary")
+                    ai_fb_down = gr.Button("👎 Not helpful", size="sm", scale=0)
+                    ai_fb_msg = gr.Textbox(label="", interactive=False, show_label=False, scale=2)
                 
                 # Hidden state for feedback
                 query_state = gr.State("")
+                app_name_state = gr.State("")
+                failed_step_state = gr.State("")
+                suggestion_state = gr.State("")
                 inc_id_1 = gr.State("")
                 inc_id_2 = gr.State("")
                 inc_id_3 = gr.State("")
@@ -637,18 +676,31 @@ def build_app():
                 search_btn.click(
                     fn=search_incidents,
                     inputs=[app_name_input, failed_step_input, description_input],
-                    outputs=[results_html, suggestion_html, query_state,
+                    outputs=[results_html, suggestion_html, query_state, app_name_state, failed_step_state, suggestion_state,
                              fb_row_1, fb_row_2, fb_row_3,
-                             inc_id_1, inc_id_2, inc_id_3]
+                             inc_id_1, inc_id_2, inc_id_3,
+                             ai_fb_row]
                 )
-                
-                # Feedback handlers
-                fb_up_1.click(fn=lambda iid, q: submit_feedback(iid, q, True), inputs=[inc_id_1, query_state], outputs=[fb_msg_1])
-                fb_down_1.click(fn=lambda iid, q: submit_feedback(iid, q, False), inputs=[inc_id_1, query_state], outputs=[fb_msg_1])
-                fb_up_2.click(fn=lambda iid, q: submit_feedback(iid, q, True), inputs=[inc_id_2, query_state], outputs=[fb_msg_2])
-                fb_down_2.click(fn=lambda iid, q: submit_feedback(iid, q, False), inputs=[inc_id_2, query_state], outputs=[fb_msg_2])
-                fb_up_3.click(fn=lambda iid, q: submit_feedback(iid, q, True), inputs=[inc_id_3, query_state], outputs=[fb_msg_3])
-                fb_down_3.click(fn=lambda iid, q: submit_feedback(iid, q, False), inputs=[inc_id_3, query_state], outputs=[fb_msg_3])
+
+                # AI Fix feedback handlers
+                ai_fb_up.click(
+                    fn=lambda q, a, s, sg: submit_ai_feedback(True, q, a, s, sg),
+                    inputs=[query_state, app_name_state, failed_step_state, suggestion_state],
+                    outputs=[ai_fb_msg]
+                )
+                ai_fb_down.click(
+                    fn=lambda q, a, s, sg: submit_ai_feedback(False, q, a, s, sg),
+                    inputs=[query_state, app_name_state, failed_step_state, suggestion_state],
+                    outputs=[ai_fb_msg]
+                )
+
+                # Per-result feedback handlers — pass app/step/suggestion so helpful clicks auto-save the incident
+                fb_up_1.click(fn=lambda iid, q, a, s, sg: submit_feedback(iid, q, True, a, s, sg), inputs=[inc_id_1, query_state, app_name_state, failed_step_state, suggestion_state], outputs=[fb_msg_1])
+                fb_down_1.click(fn=lambda iid, q, a, s, sg: submit_feedback(iid, q, False, a, s, sg), inputs=[inc_id_1, query_state, app_name_state, failed_step_state, suggestion_state], outputs=[fb_msg_1])
+                fb_up_2.click(fn=lambda iid, q, a, s, sg: submit_feedback(iid, q, True, a, s, sg), inputs=[inc_id_2, query_state, app_name_state, failed_step_state, suggestion_state], outputs=[fb_msg_2])
+                fb_down_2.click(fn=lambda iid, q, a, s, sg: submit_feedback(iid, q, False, a, s, sg), inputs=[inc_id_2, query_state, app_name_state, failed_step_state, suggestion_state], outputs=[fb_msg_2])
+                fb_up_3.click(fn=lambda iid, q, a, s, sg: submit_feedback(iid, q, True, a, s, sg), inputs=[inc_id_3, query_state, app_name_state, failed_step_state, suggestion_state], outputs=[fb_msg_3])
+                fb_down_3.click(fn=lambda iid, q, a, s, sg: submit_feedback(iid, q, False, a, s, sg), inputs=[inc_id_3, query_state, app_name_state, failed_step_state, suggestion_state], outputs=[fb_msg_3])
 
             # ===== TAB 2: Admin Panel =====
             with gr.Tab("⚙️ Admin Panel", id="admin"):

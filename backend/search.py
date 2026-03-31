@@ -124,8 +124,8 @@ def search_similar(application_name: str, failed_step: str, description: str, to
             "usage_count": usage_count
         })
 
-    # Sort by combined score descending
-    scored_results.sort(key=lambda x: x["combined_score"], reverse=True)
+    # Sort by similarity_score descending (highest confidence first)
+    scored_results.sort(key=lambda x: x["similarity_score"], reverse=True)
 
     # Take top 3
     top_results = scored_results[:3]
